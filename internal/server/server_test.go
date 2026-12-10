@@ -2,12 +2,17 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/verdantflarehub/verdantflare-app-resources/internal/buildinfo"
 	"github.com/verdantflarehub/verdantflare-app-resources/internal/resources"
 )
 
@@ -438,6 +443,77 @@ func TestModelsAndEvictEndpoints(t *testing.T) {
 	s.ServeHTTP(w200, r200)
 	if w200.Code != http.StatusOK || !strings.Contains(w200.Body.String(), `"evicted"`) {
 		t.Fatalf("expected 200 OK model evict, got %d %s", w200.Code, w200.Body.String())
+	}
+}
+
+func TestInternalDashboardMetadataAndNavigation(t *testing.T) {
+	station := "00000000-0000-4000-8000-000000000003"
+	token := strings.Repeat("a", 32)
+	src := sourceFunc(func(_ context.Context, _ resources.Identity) (resources.Snapshot, error) {
+		return resources.Snapshot{SchemaVersion: 1, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), HardwareState: "unavailable", Workloads: []resources.Workload{}}, nil
+	})
+	sumHex := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+
+	sNoAssets, err := New(token, station, resources.Service{Source: src}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r503 := httptest.NewRequest(http.MethodGet, "/internal/dashboard/navigation", nil)
+	r503.Header.Set("Authorization", "Bearer "+token)
+	w503 := httptest.NewRecorder()
+	sNoAssets.ServeHTTP(w503, r503)
+	if w503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 without assets, got %d %s", w503.Code, w503.Body.String())
+	}
+
+	page := []byte("<!doctype html><main>resources</main>")
+	indexRaw, _ := json.Marshal(map[string]any{"schemaVersion": 1, "files": map[string]string{"index.html": sumHex(page)}})
+	artifactDigest := "sha256:" + sumHex(indexRaw)
+	declRaw := []byte(`{"schemaVersion":1,"appId":"resources","appVersion":"` + buildinfo.Version + `","dashboard":{"entryRef":"dashboard/index.html","artifactDigest":"` + artifactDigest + `","adapter":"wujie","sdkMajor":1,"minimumSdkVersion":"1.1.0","requiredCapabilities":["app.request","navigation.request"],"optionalCapabilities":[],"appApiPolicyRef":"resources-dashboard-v1","keepAlive":true}}`)
+	navRaw := []byte(`{"schemaVersion":2,"appId":"resources","appVersion":"` + buildinfo.Version + `","artifactDigest":"` + artifactDigest + `","entry":{"entryId":"main","title":"资源管理","iconRef":"server","route":"/","accessRuleRef":"resources-read","children":[{"entryId":"monitor","title":"资源监控","route":"/","accessRuleRef":"resources-read","order":10},{"entryId":"storage","title":"存储管理","route":"/storage","accessRuleRef":"resources-read","order":20},{"entryId":"tasks","title":"任务监控","route":"/tasks","accessRuleRef":"resources-read","order":30}]}}`)
+
+	fsys := fstest.MapFS{
+		"index.html":                  {Data: page},
+		"asset-index.json":            {Data: indexRaw},
+		"dashboard-declaration.json":  {Data: declRaw},
+		"navigation-declaration.json": {Data: navRaw},
+	}
+	s, err := New(token, station, resources.Service{Source: src}, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rUnauth := httptest.NewRequest(http.MethodGet, "/internal/dashboard/navigation", nil)
+	wUnauth := httptest.NewRecorder()
+	s.ServeHTTP(wUnauth, rUnauth)
+	if wUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", wUnauth.Code)
+	}
+
+	for path, expectedBytes := range map[string][]byte{
+		"/internal/dashboard/declaration": declRaw,
+		"/internal/dashboard/index":       indexRaw,
+		"/internal/dashboard/navigation":  navRaw,
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		// Studio RegisteredSource sends synthetic UUIDv7 X-Station-Id on internal fetches.
+		req.Header.Set("X-Station-Id", "01900000-0000-7000-8000-000000000099")
+		req.Header.Set("X-Request-Id", "01900000-0000-7000-8000-000000000098")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/json" {
+			t.Fatalf("%s unexpected content-type %q", path, got)
+		}
+		if rec.Body.String() != string(expectedBytes) {
+			t.Fatalf("%s modified raw declaration bytes:\ngot:  %s\nwant: %s", path, rec.Body.String(), string(expectedBytes))
+		}
 	}
 }
 

@@ -15,8 +15,8 @@ import (
 )
 
 type Assets struct {
-	declaration, index []byte
-	files              map[string][]byte
+	declaration, index, navigation []byte
+	files                          map[string][]byte
 }
 type declaration struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -77,7 +77,15 @@ func Load(root fs.FS, version string) (*Assets, error) {
 	if strictjson.Decode(bytes.NewReader(index), 64<<10, &entries) != nil || entries.SchemaVersion != 1 || len(entries.Files) < 1 || len(entries.Files) > 256 || entries.Files["index.html"] == "" {
 		return nil, errors.New("invalid dashboard index")
 	}
-	a := &Assets{d, index, map[string][]byte{}}
+	navigation, err := read("navigation-declaration.json", 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	var nav navigationDeclaration
+	if strictjson.Decode(bytes.NewReader(navigation), 64<<10, &nav) != nil || !validResourcesNavigation(nav, metadata.AppID, version, metadata.Dashboard.ArtifactDigest) {
+		return nil, errors.New("invalid navigation declaration")
+	}
+	a := &Assets{d, index, navigation, map[string][]byte{}}
 	for name, digest := range entries.Files {
 		if !validName(name) || MIME(name) == "" {
 			return nil, errors.New("invalid dashboard path")
@@ -103,6 +111,53 @@ func MIME(name string) string {
 }
 func (a *Assets) Declaration() []byte { return a.declaration }
 func (a *Assets) Index() []byte       { return a.index }
+func (a *Assets) Navigation() []byte  { return a.navigation }
+
+type navigationChild struct {
+	EntryID       string `json:"entryId"`
+	Title         string `json:"title"`
+	Route         string `json:"route"`
+	AccessRuleRef string `json:"accessRuleRef"`
+	Order         int    `json:"order"`
+}
+
+type navigationDeclaration struct {
+	SchemaVersion  int    `json:"schemaVersion"`
+	AppID          string `json:"appId"`
+	AppVersion     string `json:"appVersion"`
+	ArtifactDigest string `json:"artifactDigest"`
+	Entry          struct {
+		EntryID       string            `json:"entryId"`
+		Title         string            `json:"title"`
+		IconRef       string            `json:"iconRef"`
+		Route         string            `json:"route"`
+		AccessRuleRef string            `json:"accessRuleRef"`
+		Children      []navigationChild `json:"children"`
+	} `json:"entry"`
+}
+
+func validResourcesNavigation(nav navigationDeclaration, appID, version, artifactDigest string) bool {
+	if nav.SchemaVersion != 2 || nav.AppID != appID || nav.AppVersion != version || nav.ArtifactDigest != artifactDigest {
+		return false
+	}
+	if nav.Entry.EntryID != "main" || nav.Entry.Title != "资源管理" || nav.Entry.IconRef != "server" || nav.Entry.Route != "/" || nav.Entry.AccessRuleRef != "resources-read" {
+		return false
+	}
+	expected := []navigationChild{
+		{EntryID: "monitor", Title: "资源监控", Route: "/", AccessRuleRef: "resources-read", Order: 10},
+		{EntryID: "storage", Title: "存储管理", Route: "/storage", AccessRuleRef: "resources-read", Order: 20},
+		{EntryID: "tasks", Title: "任务监控", Route: "/tasks", AccessRuleRef: "resources-read", Order: 30},
+	}
+	if len(nav.Entry.Children) != len(expected) {
+		return false
+	}
+	for i := range expected {
+		if nav.Entry.Children[i] != expected[i] {
+			return false
+		}
+	}
+	return true
+}
 func (a *Assets) File(name string) ([]byte, string, bool) {
 	if !validName(name) {
 		return nil, "", false

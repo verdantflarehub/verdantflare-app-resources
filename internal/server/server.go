@@ -191,7 +191,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_REQUEST")
 		return
 	}
-	if r.URL.Path == "/internal/dashboard/declaration" || r.URL.Path == "/internal/dashboard/index" {
+	if r.URL.Path == "/internal/dashboard/declaration" || r.URL.Path == "/internal/dashboard/index" || r.URL.Path == "/internal/dashboard/navigation" {
 		if s.assets == nil {
 			fail(w, 503, "DASHBOARD_UNAVAILABLE")
 			return
@@ -199,6 +199,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data := s.assets.Declaration()
 		if r.URL.Path == "/internal/dashboard/index" {
 			data = s.assets.Index()
+		} else if r.URL.Path == "/internal/dashboard/navigation" {
+			data = s.assets.Navigation()
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(data)
