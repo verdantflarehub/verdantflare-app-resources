@@ -64,3 +64,11 @@ test('timeline geometry keeps open-ended holds to the right edge', () => {
   const future = buildRows([hold({ start_at: '2026-12-25T10:00:00Z', state: 'scheduled' })], snap, now).find(x => x.id === 'h1')!
   assert.equal(barGeometry(future, range, now), null)
 })
+
+test('applicant shows the Core-resolved username, falling back to the ID', () => {
+  const id = '01900000-0000-7000-8000-000000000002'
+  const [named] = buildRows([hold({ requested_by: id })], snap, now, undefined, { [id]: 'mengsk' })
+  assert.equal(named.applicant, 'mengsk')
+  const [raw] = buildRows([hold({ requested_by: id })], snap, now)
+  assert.equal(raw.applicant, id)
+})

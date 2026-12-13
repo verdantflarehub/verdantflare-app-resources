@@ -33,6 +33,8 @@ export interface HoldsResponse {
   result: { holds: Hold[] }
   viewer_can_manage: boolean
   request_id?: string
+  /** requested_by user ID → username, resolved by Core within the viewer's organisation. */
+  user_names?: Record<string, string>
 }
 
 export function isHoldsResponse(value: unknown): value is HoldsResponse {
@@ -104,7 +106,7 @@ function firstSeen(events: GPUSchedulerEvent[], id: string): number | null {
 
 // buildRows merges holds and live task leases. Closed holds older than the window
 // are dropped so the list stays about the timeline being shown.
-export function buildRows(holds: Hold[], snap: GPUSchedulerSnapshot | null, now: number, keepClosedMs = 24 * 3600e3): LeaseRow[] {
+export function buildRows(holds: Hold[], snap: GPUSchedulerSnapshot | null, now: number, keepClosedMs = 24 * 3600e3, userNames: Record<string, string> = {}): LeaseRow[] {
   const cardIndex = new Map<string, number>()
   for (const c of snap?.cards ?? []) cardIndex.set(c.gpu_uuid, c.gpu_index)
   const rows: LeaseRow[] = []
@@ -113,7 +115,7 @@ export function buildRows(holds: Hold[], snap: GPUSchedulerSnapshot | null, now:
     const terminal = h.state === 'closed' || h.state === 'failed' || h.state === 'cancelled'
     if (terminal && (ms(h.ended_at) ?? 0) < now - keepClosedMs) continue
     rows.push({
-      id: h.hold_id, kind: 'slot', purpose: h.purpose || h.holder_app_id, app: h.holder_app_id, applicant: h.requested_by,
+      id: h.hold_id, kind: 'slot', purpose: h.purpose || h.holder_app_id, app: h.holder_app_id, applicant: userNames[h.requested_by] || h.requested_by,
       createdByAdmin: h.created_by_admin, cardIndex: cardIndex.get(h.gpu_uuid) ?? null, gpuUUID: h.gpu_uuid,
       status: h.state, start: ms(h.start_at) ?? now, end: terminal ? end : ms(h.deadline_at),
       budget: h.budget_mib, peak: h.observed_peak_mib, measured: h.budget_measured, blocking: h.blocking_reason, version: h.version, hold: h,

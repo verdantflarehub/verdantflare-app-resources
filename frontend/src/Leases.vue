@@ -29,7 +29,7 @@ let clock: ReturnType<typeof setInterval> | undefined
 const canManage = computed(() => Boolean(holdsData.value?.viewer_can_manage))
 const snapshot = computed(() => sched.value?.snapshot ?? null)
 const cards = computed(() => [...(snapshot.value?.cards ?? [])].sort((a, b) => a.gpu_index - b.gpu_index))
-const rows = computed(() => buildRows(holdsData.value?.result.holds ?? [], snapshot.value, now.value))
+const rows = computed(() => buildRows(holdsData.value?.result.holds ?? [], snapshot.value, now.value, undefined, holdsData.value?.user_names ?? {}))
 const visibleRows = computed(() => {
   const q = query.value.trim().toLocaleLowerCase()
   return rows.value.filter(r => (typeFilter.value === 'all' || r.kind === typeFilter.value) &&
@@ -48,7 +48,7 @@ const kpis = computed(() => {
     active: r.filter(x => x.kind === 'slot' && x.status === 'active').length,
     running: r.filter(x => x.kind === 'short' && x.status === 'running').length,
     scheduled: scheduled.length, nextStart: scheduled[0]?.start ?? null,
-    waiting: waiting.length, waitingReason: waiting[0] ? (BLOCKING_LABELS[waiting[0].blocking] ?? '等待卡上在途任务结束') : '',
+    waiting: waiting.length, waitingReason: waiting[0] ? waitingText(waiting[0], now.value) : '',
     free: total - heldCards.value.length, total,
   }
 })
@@ -79,12 +79,18 @@ function dur(msv: number) {
   return m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分`
 }
 function cardLabel(r: LeaseRow) { return r.cardIndex === null ? (r.kind === 'slot' ? '待选定' : '未分配') : `GPU ${r.cardIndex}` }
+// Waiting covers two phases: the 10-minute barrier before start_at (the card is
+// closed to new tasks while in-flight ones finish) and the overrun after start_at.
+function waitingText(r: LeaseRow, t: number) {
+  if (BLOCKING_LABELS[r.blocking]) return BLOCKING_LABELS[r.blocking]
+  return r.start > t ? '开始前 10 分钟已锁卡，不再接收新任务' : '等待卡上在途任务结束'
+}
 function windowSub(r: LeaseRow) {
   const t = now.value
   if (r.kind === 'short') return r.lease?.blocking_reason && r.status === 'queued' ? `排队：${BLOCKING_LABELS[r.lease.blocking_reason] ?? r.lease.blocking_reason}` : `${when(r.start)} 起`
   if (r.status === 'active') return `已用 ${dur(t - (Date.parse(r.hold?.activated_at ?? '') || r.start))}` + (r.end !== null ? ` · 剩余 ${dur(r.end - t)} · 到点终止回收` : ' · 直到释放')
   if (r.status === 'scheduled') return `距开始 ${dur(r.start - t)} · 开始前 10 分钟锁卡` + (r.end !== null ? ` · 到 ${when(r.end)} 仍未生效即失败` : '')
-  if (r.status === 'waiting') return `等待 ${dur(t - r.start)} · ${BLOCKING_LABELS[r.blocking] ?? '等待卡上在途任务结束'}`
+  if (r.status === 'waiting') return r.start > t ? `距开始 ${dur(r.start - t)} · ${waitingText(r, t)}` : `等待 ${dur(t - r.start)} · ${waitingText(r, t)}`
   if (r.status === 'cancelled') return '已取消（未生效，无需回收）'
   if (r.status === 'closed' && r.end !== null) return `共 ${dur(r.end - r.start)}`
   return ''
