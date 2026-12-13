@@ -182,6 +182,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Lease management owns its own GET/POST methods; route it before the GET-only gate.
+	if r.URL.Path == gpuLeasesPath || strings.HasPrefix(r.URL.Path, gpuLeasesPath+"/") {
+		s.serveGPULeases(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		fail(w, 405, "METHOD_NOT_ALLOWED")
@@ -218,10 +223,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", mime)
 		_, _ = w.Write(data)
-		return
-	}
-	if r.URL.Path == gpuLeasesPath || strings.HasPrefix(r.URL.Path, gpuLeasesPath+"/") {
-		s.serveGPULeases(w, r)
 		return
 	}
 	if r.URL.Path != "/api/v1/dashboard" && r.URL.Path != "/api/v1/workspaces" && r.URL.Path != "/api/v1/gpu-scheduler" && r.URL.Path != "/api/v1/models" {
