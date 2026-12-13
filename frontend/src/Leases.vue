@@ -109,7 +109,8 @@ function measured(r: LeaseRow) {
   return { line: `${fmt(r.budget)} / ${fmt(r.peak)} MiB`, sub: `实测峰值占预算 ${(ratio * 100).toFixed(1)}%${ratio > 1 ? ' · 超出预算（不强杀）' : ratio >= 0.9 ? ' · 接近预算' : ''}`, cls }
 }
 function actionsFor(r: LeaseRow): string[] {
-  if (r.kind === 'short') return r.status === 'running' ? ['adjust', 'extend', 'release'] : []
+  // Queued tasks never time out; people manage the queue by removing entries.
+  if (r.kind === 'short') return r.status === 'running' ? ['adjust', 'extend', 'release'] : r.status === 'queued' ? ['cancel'] : []
   if (r.status === 'active') return ['adjust', 'extend', 'release']
   if (r.status === 'waiting') return ['force', 'adjust', 'cancel']
   if (r.status === 'scheduled') return ['adjust', 'extend', 'cancel']
@@ -119,7 +120,7 @@ const ACTION_META: Record<string, { label: (r: LeaseRow) => string; danger: bool
   adjust: { label: () => '调整预算', danger: false, icon: 'M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1' },
   extend: { label: r => r.kind === 'short' ? '延长 / 缩短（截止时间）' : '延长 / 缩短', danger: false, icon: 'M12 9v4l3 2M9 2h6' },
   release: { label: r => r.kind === 'short' ? '释放（终止任务）' : '释放', danger: true, icon: 'M12 3v9M6.3 7a8 8 0 1 0 11.4 0' },
-  cancel: { label: () => '取消预约', danger: true, icon: 'm6 6 12 12M6 18 18 6' },
+  cancel: { label: r => r.kind === 'short' ? '移出排队' : '取消预约', danger: true, icon: 'm6 6 12 12M6 18 18 6' },
   force: { label: () => '强制清场并生效', danger: true, icon: 'M13 2 4 14h7l-1 8 9-12h-7Z' },
 }
 
@@ -259,7 +260,7 @@ async function submit() {
     case 'release': case 'cancel':
       if (!r || !form.value.ack) return
       action = r.kind === 'short' ? 'lease-terminate' : 'release'
-      body = r.kind === 'short' ? { lease_id: r.id, reason: 'admin_release' } : { hold_id: r.id }
+      body = r.kind === 'short' ? { lease_id: r.id, reason: mode.value === 'cancel' ? 'admin_queue_cancel' : 'admin_release' } : { hold_id: r.id }
       break
     case 'force':
       if (!r || !form.value.ack) return
@@ -433,7 +434,7 @@ defineExpose({ refresh: refreshAll })
 
     <dialog ref="dialog" class="wide" aria-labelledby="lease-dialog-title" @cancel.prevent="closeDialog">
       <form @submit.prevent="submit">
-        <div class="dialog-head"><h2 id="lease-dialog-title">{{ { create: '新建', adjust: '调整预算', extend: target?.kind === 'short' ? '设置截止时间' : '延长 / 缩短', release: target?.kind === 'short' ? '释放（终止任务）' : '释放时段租约', cancel: '取消预约', force: '强制清场并生效' }[mode] }}</h2><button type="button" class="button" :disabled="busy" @click="closeDialog">取消</button></div>
+        <div class="dialog-head"><h2 id="lease-dialog-title">{{ { create: '新建', adjust: '调整预算', extend: target?.kind === 'short' ? '设置截止时间' : '延长 / 缩短', release: target?.kind === 'short' ? '释放（终止任务）' : '释放时段租约', cancel: target?.kind === 'short' ? '移出排队' : '取消预约', force: '强制清场并生效' }[mode] }}</h2><button type="button" class="button" :disabled="busy" @click="closeDialog">取消</button></div>
         <div v-if="target" class="dialog-kv"><p>用途：<b>{{ target.purpose }}</b></p><p>应用：<b>{{ target.app }}</b> · {{ cardLabel(target) }} · {{ STATUS_META[target.status][0] }}</p></div>
 
         <template v-if="mode === 'create'">
@@ -464,17 +465,18 @@ defineExpose({ refresh: refreshAll })
 
         <template v-else>
           <p v-if="mode === 'force'">将封口并终止卡上其他应用的在途任务（保留已落盘文件），回收核验后时段立即生效。被终止任务记为“被独占租约强制清场”。卡上若有常驻实例仍占用显存，需在任务监控中对其执行强制清场。</p>
+          <p v-else-if="mode === 'cancel' && target?.kind === 'short'">该任务仍在排队、尚未占卡。移出后所属应用下次查询即看到已结束，记为“被管理员移出排队”；排队不设超时，由人工管理。</p>
           <p v-else-if="mode === 'cancel'">取消后该时段不再生效，无需回收。</p>
           <p v-else-if="target?.kind === 'short'">将封口该任务租约并终止其 Pod，由调度对账核验 container_exited 与 0-MiB 后回收，记为“被管理员释放”。</p>
           <p v-else>时段进入结束中：封口并终止持有应用在该卡上的任务，回收完成后转为已结束。</p>
-          <label class="check-row"><input v-model="form.ack" type="checkbox" :disabled="busy"><span>我已知晓此操作会{{ mode === 'cancel' ? '取消该预约' : '中断相关任务' }}，并以管理员身份写入调度事件。</span></label>
+          <label class="check-row"><input v-model="form.ack" type="checkbox" :disabled="busy"><span>我已知晓此操作会{{ mode === 'cancel' ? (target?.kind === 'short' ? '移出该排队任务' : '取消该预约') : '中断相关任务' }}，并以管理员身份写入调度事件。</span></label>
         </template>
 
         <p v-if="dialogError" class="release-warning" role="alert">{{ dialogError }}</p>
         <div class="dialog-actions">
           <button type="button" class="button" :disabled="busy" @click="closeDialog">取消</button>
           <button type="submit" class="button" :class="['release', 'cancel', 'force'].includes(mode) ? 'danger' : 'primary'"
-            :disabled="busy || (mode === 'create' && Boolean(createBlock)) || (['release', 'cancel', 'force'].includes(mode) && !form.ack)">{{ busy ? '提交中…' : { create: '新建', adjust: '保存预算', extend: '保存', release: '确认释放', cancel: '确认取消', force: '确认强制清场' }[mode] }}</button>
+            :disabled="busy || (mode === 'create' && Boolean(createBlock)) || (['release', 'cancel', 'force'].includes(mode) && !form.ack)">{{ busy ? '提交中…' : { create: '新建', adjust: '保存预算', extend: '保存', release: '确认释放', cancel: target?.kind === 'short' ? '确认移出' : '确认取消', force: '确认强制清场' }[mode] }}</button>
         </div>
       </form>
     </dialog>
