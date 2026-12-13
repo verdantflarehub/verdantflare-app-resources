@@ -30,6 +30,7 @@ func TestPackagedMetadataAndAssetsAreVerified(t *testing.T) {
 		{EntryID: "monitor", Title: "资源监控", Route: "/", AccessRuleRef: "resources-read", Order: 10},
 		{EntryID: "storage", Title: "存储管理", Route: "/storage", AccessRuleRef: "resources-read", Order: 20},
 		{EntryID: "tasks", Title: "任务监控", Route: "/tasks", AccessRuleRef: "resources-read", Order: 30},
+		{EntryID: "leases", Title: "租约管理", Route: "/leases", AccessRuleRef: "resources-read", Order: 40},
 	}
 	rawNav, _ := json.Marshal(n)
 	files := fstest.MapFS{"index.html": {Data: page}, "asset-index.json": {Data: index}, "dashboard-declaration.json": {Data: raw}, "navigation-declaration.json": {Data: rawNav}}

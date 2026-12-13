@@ -147,6 +147,7 @@ func validResourcesNavigation(nav navigationDeclaration, appID, version, artifac
 		{EntryID: "monitor", Title: "资源监控", Route: "/", AccessRuleRef: "resources-read", Order: 10},
 		{EntryID: "storage", Title: "存储管理", Route: "/storage", AccessRuleRef: "resources-read", Order: 20},
 		{EntryID: "tasks", Title: "任务监控", Route: "/tasks", AccessRuleRef: "resources-read", Order: 30},
+		{EntryID: "leases", Title: "租约管理", Route: "/leases", AccessRuleRef: "resources-read", Order: 40},
 	}
 	if len(nav.Entry.Children) != len(expected) {
 		return false

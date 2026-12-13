@@ -45,7 +45,7 @@ export function resourceState(metric: Metric) {
 }
 export function resourceValue(metric: Metric, unit: string) { return resourceState(metric) === 'fresh' ? formatResource(metric.value, unit) : '—' }
 
-export type ResourceView = 'monitor' | 'storage' | 'tasks'
+export type ResourceView = 'monitor' | 'storage' | 'tasks' | 'leases'
 
 export interface WorkspaceVolume {
   workspace_id: string
@@ -81,12 +81,12 @@ export function isWorkspacesResponse(value: unknown): value is { workspaces: Wor
 export function parseResourceView(path: string | undefined | null): ResourceView {
   if (!path) return 'monitor'
   const pathname = path.split('?')[0]
-  if (pathname === '/storage' || pathname === '/tasks') return pathname.slice(1) as ResourceView
+  if (pathname === '/storage' || pathname === '/tasks' || pathname === '/leases') return pathname.slice(1) as ResourceView
   const qIndex = path.indexOf('?')
   if (qIndex < 0) return 'monitor'
   const params = new URLSearchParams(path.slice(qIndex + 1))
   const v = params.get('view')
-  return v === 'storage' || v === 'tasks' ? v : 'monitor'
+  return v === 'storage' || v === 'tasks' || v === 'leases' ? v : 'monitor'
 }
 
 export interface GPUSchedulerCard {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import ResourceIcon from './ResourceIcon.vue'
+import LeasesView from './Leases.vue'
 import { contextScope, hostProps } from './sdk'
 import type { AppSDK, DashboardHost } from './sdk'
 import { createPolling, createScopedPolling } from './polling'
@@ -80,6 +81,7 @@ const meta = {
   monitor: { title: '资源监控', description: '查看 GPU、CPU、内存与存储使用情况。' },
   storage: { title: '存储管理', description: '查看磁盘容量、共享模型缓存库（CAS 只读视图 /models:ro）与应用工作卷池。' },
   tasks: { title: '任务监控', description: '查看物理 GPU 双层显存账本、排队阻塞原因、常驻平台 S0–S3 驻留状态与容器工作负载。' },
+  leases: { title: '租约管理', description: '统一查看和管理全站 GPU 租约：谁在用哪张卡、用多久、预算多大、实际用多少。' },
 }
 const summary = computed(() => dashboard.value?.summary ?? {}), node = computed(() => dashboard.value?.node)
 const gpus = computed(() => dashboard.value?.gpus ?? []), disks = computed(() => node.value?.storage_disks ?? [])
@@ -126,10 +128,10 @@ let volumePolling: ReturnType<typeof createScopedPolling<{ workspaces: Workspace
 let modelPolling: ReturnType<typeof createScopedPolling<ModelsResponse>> | undefined
 let gpuSchedulerPolling: ReturnType<typeof createScopedPolling<GPUSchedulerResponse>> | undefined
 let observer: ResizeObserver | undefined, disposed = false, active = true, scopeEpoch = 0
-const pageActive = ref(true), sampleClockMs = ref(Date.now())
+const pageActive = ref(true), sampleClockMs = ref(Date.now()), leaseSDK = shallowRef<AppSDK | null>(null)
 let sampleClockTimer: ReturnType<typeof setInterval> | undefined
 let scope: string | null = null
-const subscriptions: (() => void)[] = [], scrolls: Record<ResourceView, number> = { monitor: 0, storage: 0, tasks: 0 }
+const subscriptions: (() => void)[] = [], scrolls: Record<ResourceView, number> = { monitor: 0, storage: 0, tasks: 0, leases: 0 }
 let restoreFrame = 0
 
 const schedulerSnapshot = computed(() => gpuScheduler.value?.snapshot ?? null)
@@ -665,7 +667,7 @@ function cleanup() {
 onMounted(() => {
   const props = hostProps()
   if (!props) { state.value = 'error'; error.value = '请从 Studio 打开资源管理。'; return }
-  sdk = props.sdk; host = props.host
+  sdk = props.sdk; host = props.host; leaseSDK.value = props.sdk
   scope = contextScope(sdk)
   document.body.dataset.theme = sdk.theme.get()
   subscriptions.push(sdk.theme.subscribe(theme => { document.body.dataset.theme = theme }))
@@ -1184,6 +1186,7 @@ onBeforeUnmount(cleanup)
       <div v-else class="table-panel panel"><table class="task-table"><thead><tr><th>工作负载 / 命名空间</th><th>状态</th><th>GPU 声明</th><th>CPU 实际 / 请求 / 上限</th><th>内存 实际 / 请求 / 上限</th><th>详情</th></tr></thead><tbody><template v-for="w in visibleTasks" :key="workloadKey(w)"><tr class="task-row"><td data-label="工作负载"><span class="cell-main">{{ w.display_name || w.name }}</span><span class="cell-sub">{{ w.namespace }} · {{ categoryLabel(w.type) }}</span></td><td data-label="状态"><span class="badge" :class="statusGroup(w) === 'running' ? 'good' : statusGroup(w) === 'error' ? 'danger' : 'warning'">{{ groups[statusGroup(w)] }}</span><span class="cell-sub">{{ w.status }} · {{ w.containers.filter(c => c.ready).length }}/{{ w.containers.length }} 就绪</span></td><td data-label="GPU 声明" class="num tabular-nums">{{ gpuDeclaration(w) }}<span class="cell-sub">实测利用率 / 显存未提供</span></td><td data-label="CPU 实际 / 请求 / 上限" class="number num tabular-nums">{{ allocation(w, 'cpu') }}</td><td data-label="内存 实际 / 请求 / 上限" class="number num tabular-nums">{{ allocation(w, 'memory') }}</td><td data-label="详情"><button class="table-action" :aria-expanded="expandedTask.has(workloadKey(w))" @click="toggle(expandedTask, workloadKey(w))">{{ expandedTask.has(workloadKey(w)) ? '收起' : '展开' }} ⌄</button></td></tr><tr v-if="expandedTask.has(workloadKey(w))" class="row-detail"><td colspan="6"><div class="inline-detail"><p>Pod {{ w.pod_name || w.name }} · UID {{ w.pod_uid }} · 运行时长 {{ w.age }} · 节点未提供</p><div v-for="c in w.containers" :key="c.name" class="container-detail"><p><strong>{{ c.name }}</strong> · {{ c.ready ? '就绪' : '未就绪' }} · 重启 {{ c.restarts }} 次</p><p>CPU：实际 {{ metricUsage(c.cpu) }} / 请求 {{ formatResource(c.cpu.request) }} / 上限 {{ valid(c.cpu.limit) ? formatResource(c.cpu.limit) : '未设置' }} · {{ quality(c.cpu.quality) }} · {{ sampleTime(c.cpu.sampled_at) }}</p><p>内存：实际 {{ metricUsage(c.memory) }} / 请求 {{ formatResource(c.memory.request, 'bytes') }} / 上限 {{ valid(c.memory.limit) ? formatResource(c.memory.limit, 'bytes') : '未设置' }} · {{ quality(c.memory.quality) }} · {{ sampleTime(c.memory.sampled_at) }}</p><p>GPU 请求 {{ numeric(c.gpu_request) }} 份 / 上限 {{ numeric(c.gpu_limit) }} 份 · 实测显存未提供</p><p v-if="c.cpu.reason || c.memory.reason">观测原因：{{ c.cpu.reason || c.memory.reason }}</p></div></div></td></tr></template></tbody></table></div>
       <p class="table-note">只统计仍在运行、等待或失败的工作负载。已成功结束的一次性任务不列入当前任务。资源按容器归属统计，未观测值不按零计。GPU 声明份额不代表独占整卡，整卡显存不复制到各工作负载。</p>
     </template>
+    <LeasesView v-if="leaseSDK && currentView === 'leases'" :sdk="leaseSDK" :active="pageActive" />
     <dialog ref="releaseDialog" id="release-workspace-dialog" aria-labelledby="release-title" @cancel.prevent="closeRelease">
       <form @submit.prevent="submitRelease"><div class="dialog-head"><h2 id="release-title">确认释放工作卷</h2><button type="button" class="button" :disabled="releasing" @click="closeRelease">取消</button></div><div class="dialog-kv"><p>PVC：<b>{{ releaseTarget?.pvc_name }}</b></p><p>PV：<b>{{ releaseTarget?.pv_name || '未提供' }}</b></p><p>所属应用：<b>{{ releaseTarget?.app_display_name || releaseTarget?.app_id }}</b></p></div><p class="release-warning">将清空该卷残留数据、删除 PVC 并解除绑定，使底层 PV 回到可分配状态。此操作无法撤销；不代表删除 PV 对象，也不承诺释放同等物理磁盘容量。</p><label class="field">请输入 PVC 名称确认<input v-model="releaseName" type="text" autocomplete="off" :disabled="releasing" :placeholder="releaseTarget?.pvc_name"></label><p v-if="releaseBlock || releaseError" class="release-warning" role="alert">{{ releaseError || releaseBlock }}</p><div class="dialog-actions"><button type="button" class="button" :disabled="releasing" @click="closeRelease">保留工作卷</button><button type="submit" class="button danger" :disabled="releasing || !!releaseBlock || !releaseTarget || releaseName !== releaseTarget.pvc_name">{{ releasing ? '释放中…' : '确认释放工作卷' }}</button></div></form>
     </dialog>

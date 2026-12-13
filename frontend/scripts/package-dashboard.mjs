@@ -36,5 +36,6 @@ const navigation = { schemaVersion: 2, appId: 'resources', appVersion: version, 
     { entryId: 'monitor', title: '资源监控', route: '/', accessRuleRef: 'resources-read', order: 10 },
     { entryId: 'storage', title: '存储管理', route: '/storage', accessRuleRef: 'resources-read', order: 20 },
     { entryId: 'tasks', title: '任务监控', route: '/tasks', accessRuleRef: 'resources-read', order: 30 },
+    { entryId: 'leases', title: '租约管理', route: '/leases', accessRuleRef: 'resources-read', order: 40 },
   ] } }
 await writeFile(resolve(root, 'navigation-declaration.json'), JSON.stringify(navigation))

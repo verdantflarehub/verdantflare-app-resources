@@ -220,6 +220,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 		return
 	}
+	if r.URL.Path == gpuLeasesPath || strings.HasPrefix(r.URL.Path, gpuLeasesPath+"/") {
+		s.serveGPULeases(w, r)
+		return
+	}
 	if r.URL.Path != "/api/v1/dashboard" && r.URL.Path != "/api/v1/workspaces" && r.URL.Path != "/api/v1/gpu-scheduler" && r.URL.Path != "/api/v1/models" {
 		fail(w, 404, "NOT_FOUND")
 		return
