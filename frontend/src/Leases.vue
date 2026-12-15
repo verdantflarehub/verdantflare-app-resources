@@ -7,7 +7,7 @@ import { isGPUSchedulerResponse } from './model'
 import type { GPUSchedulerResponse } from './model'
 import {
   BLOCKING_LABELS, REASON_LABELS, STATUS_META, barGeometry, buildRows, conflictsOn, isHoldsResponse, rowEvents, rowTone,
-  suggestBudget, timelineRange,
+  missingPeakLabel, suggestBudget, timelineRange,
 } from './leases'
 import type { Hold, HoldsResponse, LeaseRow } from './leases'
 import './leases.css'
@@ -103,7 +103,7 @@ function subLine(r: LeaseRow) {
   return bits.join(' · ')
 }
 function measured(r: LeaseRow) {
-  if (r.peak === null) return { line: `${fmt(r.budget)} MiB`, sub: r.kind === 'short' ? '实测：未提供' : '未经实测', cls: r.kind === 'short' ? '' : 'warn-text' }
+  if (r.peak === null) return { line: `${fmt(r.budget)} MiB`, ...missingPeakLabel(r) }
   const ratio = r.peak / r.budget
   const cls = ratio > 1 ? 'danger-text' : ratio >= 0.9 ? 'warn-text' : ''
   return { line: `${fmt(r.budget)} / ${fmt(r.peak)} MiB`, sub: `实测峰值占预算 ${(ratio * 100).toFixed(1)}%${ratio > 1 ? ' · 超出预算（不强杀）' : ratio >= 0.9 ? ' · 接近预算' : ''}`, cls }

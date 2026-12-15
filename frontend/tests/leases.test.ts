@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { barGeometry, buildRows, conflictsOn, isHoldsResponse, rowTone, suggestBudget, timelineRange, windowsOverlap } from '../src/leases.ts'
+import { barGeometry, buildRows, conflictsOn, isHoldsResponse, missingPeakLabel, rowTone, suggestBudget, timelineRange, windowsOverlap } from '../src/leases.ts'
 import type { Hold } from '../src/leases.ts'
 
 const now = Date.parse('2026-12-13T12:00:00Z')
@@ -71,4 +71,13 @@ test('applicant shows the Core-resolved username, falling back to the ID', () =>
   assert.equal(named.applicant, 'mengsk')
   const [raw] = buildRows([hold({ requested_by: id })], snap, now)
   assert.equal(raw.applicant, id)
+})
+
+test('missing peak distinguishes historical budget measurements from short leases', () => {
+  const [measured] = buildRows([hold({ budget_measured: true })], null, now)
+  const [manual] = buildRows([hold({})], null, now)
+  const [short] = buildRows([], snap, now)
+  assert.deepEqual(missingPeakLabel(measured), { sub: '暂无实测峰值', cls: '' })
+  assert.deepEqual(missingPeakLabel(manual), { sub: '预算未经实测', cls: 'warn-text' })
+  assert.deepEqual(missingPeakLabel(short), { sub: '实测：未提供', cls: '' })
 })

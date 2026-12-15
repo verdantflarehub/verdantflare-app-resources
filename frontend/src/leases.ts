@@ -69,6 +69,13 @@ export interface LeaseRow {
   lease?: GPUSchedulerLease
 }
 
+export function missingPeakLabel(row: LeaseRow) {
+  if (row.kind === 'short') return { sub: '实测：未提供', cls: '' }
+  return row.measured
+    ? { sub: '暂无实测峰值', cls: '' }
+    : { sub: '预算未经实测', cls: 'warn-text' }
+}
+
 export const STATUS_META: Record<RowStatus, [string, string]> = {
   scheduled: ['已预约', ''],
   waiting: ['等待生效', 'warning'],
